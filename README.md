@@ -1,10 +1,29 @@
 # ECCPlatformIOS
 
+**Requires Xcode 26 or newer (the framework is built with the iOS 26 SDK; older Xcode fails at link time with a missing UIViewLayoutRegion symbol).**
+
 Swift package that ships the compiled ECC platform for iOS, one binary per flavor (marketplace, ottito, flicks, icare).
 Brand values (API URL, client id, Razorpay key, optional `legalBaseUrl`) are not inside the binary: the app reads `brand.json` from its own bundle.
 
 Most customers do **not** need to build anything. Add this package in Xcode (or use the `ECCBrandIOS` template, which already does)
 and pick the product for your flavor: it downloads our prebuilt release XCFramework through SwiftPM.
+
+## Versions and tags (what a customer pins)
+
+The version is the **ECC platform version of your flavor**, the same number your ECCBrands kit records in
+`template-apps/<flavor>Template/index.json` under `latestVersions` (for example `ecc-platform-iosarm64-ottito`: `1.0.81`).
+Flavors can sit on different platform versions (flicks and icare may lag), so versions are per flavor:
+
+- Release and git tag: `v<platform version>-<flavor>`, for example `v1.0.81-ottito`. The release holds `ComposeApp-<flavor>.xcframework.zip`.
+- SwiftPM version: the same tag read as semver, `1.0.81-ottito` (SwiftPM accepts a leading `v` and a pre-release suffix).
+  A customer pins it **exactly**: `.package(url: "https://github.com/Indroids/ECCPlatformIOS", exact: "1.0.81-ottito")` and uses the product `ECCPlatformOttito`.
+  (Exact only: SwiftPM treats a `-flavor` suffix as a pre-release, so ranges such as `from:` do not select it.)
+- SwiftPM reads `Package.swift` at that tag. The publish step commits the new pin (`pins.txt`, `Package.swift`) to a `pin/<flavor>-<version>`
+  branch and creates the release with `--target` set to that commit, so the tag always contains the matching url and checksum.
+  Then it opens a PR so the default branch records the pin too.
+- Why per-flavor tags and not one repo-wide `<version>` tag: one tag would need every flavor built at the same version, which the platform does not guarantee.
+
+Checked locally: a package with tags `v1.0.81-ottito` and `v1.0.80-flicks`, depended on with `exact: "1.0.81-ottito"`, resolves to that tag with `swift package resolve`.
 
 ## Build the XCFramework yourself
 
