@@ -11,13 +11,8 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
-        maven {
-            url = uri("https://repo.indroids.in/releases")
-            credentials {
-                username = System.getenv("ECC_REPO_USER") ?: ""
-                password = System.getenv("ECC_REPO_PASS") ?: ""
-            }
-        }
+        // Public, anonymous read: no credentials or secrets are needed to build.
+        maven { url = uri("https://bundle.indroids.in/releases") }
     }
 }
 

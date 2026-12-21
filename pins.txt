@@ -1,0 +1,1 @@
+# <flavor> <release tag> <checksum>; filled by the build-xcframework workflow (publish=true). Empty: only the legacy ECCPlatform product exists.
