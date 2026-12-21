@@ -4,6 +4,8 @@ name: Build XCFramework (manual)
 # (https://bundle.indroids.in/releases, anonymous read). No secrets are needed to build.
 # Brand values (API URL, client id, Razorpay key) are NOT inside it: the customer's app reads brand.json from its bundle.
 # A release is created only when publish=true, and only with the built-in GITHUB_TOKEN.
+# The link needs a ~14 GB Gradle heap, so run this on a runner YOU control (input "runner"): a GitHub larger macOS runner or a
+# self-hosted Mac with >= 16 GB RAM. A standard GitHub macOS runner (~7 GB) is too small; the first step stops with a detailed message.
 on:
   workflow_dispatch:
     inputs:
@@ -17,9 +19,20 @@ on:
           - flicks
           - icare
       version:
-        description: "Published platform library version on Maven, e.g. 1.0.84 (release tag becomes v<version>-<flavor>)"
+        description: "Published platform library version, e.g. 1.0.84. Blank = the newest release of this flavor on Maven (release tag becomes v<version>-<flavor>)"
         type: string
-        required: true
+        required: false
+        default: ""
+      runner:
+        description: "runs-on label of a runner YOU control with >= 16 GB RAM (a GitHub larger macOS runner label, or your self-hosted Mac, e.g. self-hosted)"
+        type: string
+        required: false
+        default: macos-14
+      gradleHeap:
+        description: "Gradle/Kotlin JVM heap for the link, e.g. 12g. Needs that much free RAM on the runner"
+        type: string
+        required: false
+        default: 12g
       publish:
         description: "Create the GitHub release and a PR that records the pin. Default false: build and upload an artifact only."
         type: boolean
@@ -34,12 +47,22 @@ concurrency:
 
 jobs:
   build:
-    runs-on: macos-14
+    runs-on: ${{ inputs.runner }}
     timeout-minutes: 90
     outputs:
+      version: ${{ steps.ver.outputs.version }}
       checksum: ${{ steps.pack.outputs.checksum }}
     steps:
       - uses: actions/checkout@v4
+      - name: Check this runner can link the framework
+        run: scripts/check-runner.sh --heap "${{ inputs.gradleHeap }}"
+      - name: Resolve the version
+        id: ver
+        run: |
+          set -euo pipefail
+          version="$(scripts/resolve-version.sh "${{ inputs.flavor }}" "${{ inputs.version }}")"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "### Resolved ${{ inputs.flavor }} version: \`$version\` (${{ inputs.version == '' && 'newest release on Maven' || 'entered by you' }})" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -47,8 +70,8 @@ jobs:
       - name: Build the XCFramework (${{ inputs.flavor }})
         run: >
           ./gradlew assembleComposeAppReleaseXCFramework --no-configuration-cache
-          -Pecc.flavor=${{ inputs.flavor }} -Pecc.version=${{ inputs.version }}
-          -Dorg.gradle.jvmargs="-Xmx6g" -Pkotlin.daemon.jvmargs=-Xmx6g
+          -Pecc.flavor=${{ inputs.flavor }} -Pecc.version=${{ steps.ver.outputs.version }}
+          -Dorg.gradle.jvmargs="-Xmx${{ inputs.gradleHeap }}" -Pkotlin.daemon.jvmargs=-Xmx${{ inputs.gradleHeap }}
       - name: Zip and checksum
         id: pack
         run: |
@@ -60,12 +83,12 @@ jobs:
           zip_path="dist/ComposeApp-${{ inputs.flavor }}.xcframework.zip"
           checksum="$(swift package compute-checksum "$zip_path")"
           echo "checksum=$checksum" >> "$GITHUB_OUTPUT"
-          tag="v${{ inputs.version }}-${{ inputs.flavor }}"
+          tag="v${{ steps.ver.outputs.version }}-${{ inputs.flavor }}"
           grep -v "^${{ inputs.flavor }} " pins.txt > dist/pins.txt || true
           echo "${{ inputs.flavor }} $tag $checksum" >> dist/pins.txt
           scripts/render-package.sh --out dist/Package.swift --pins-file dist/pins.txt
           {
-            echo "### ${{ inputs.flavor }} XCFramework ${{ inputs.version }}"
+            echo "### ${{ inputs.flavor }} XCFramework ${{ steps.ver.outputs.version }}"
             echo "- size: $(du -h "$zip_path" | cut -f1)"
             echo "- sha256: \`$(shasum -a 256 "$zip_path" | cut -d' ' -f1)\`"
             echo "- SwiftPM checksum: \`$checksum\`"
@@ -73,7 +96,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
-          name: xcframework-${{ inputs.flavor }}-${{ inputs.version }}
+          name: xcframework-${{ inputs.flavor }}-${{ steps.ver.outputs.version }}
           path: dist/
 
   publish:
@@ -90,20 +113,20 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: xcframework-${{ inputs.flavor }}-${{ inputs.version }}
+          name: xcframework-${{ inputs.flavor }}-${{ needs.build.outputs.version }}
           path: dist
       - name: Create the release
         run: |
-          tag="v${{ inputs.version }}-${{ inputs.flavor }}"
+          tag="v${{ needs.build.outputs.version }}-${{ inputs.flavor }}"
           gh release create "$tag" "dist/ComposeApp-${{ inputs.flavor }}.xcframework.zip" \
-            --title "$tag" --notes "ECC platform ${{ inputs.version }}, flavor ${{ inputs.flavor }}. SwiftPM checksum: ${{ needs.build.outputs.checksum }}"
+            --title "$tag" --notes "ECC platform ${{ needs.build.outputs.version }}, flavor ${{ inputs.flavor }}. SwiftPM checksum: ${{ needs.build.outputs.checksum }}"
       - name: Open the pin PR
         run: |
-          branch="pin/${{ inputs.flavor }}-${{ inputs.version }}"
+          branch="pin/${{ inputs.flavor }}-${{ needs.build.outputs.version }}"
           git config user.name "github-actions"; git config user.email "github-actions@users.noreply.github.com"
           git checkout -b "$branch"
           cp dist/pins.txt pins.txt; cp dist/Package.swift Package.swift
           git add pins.txt Package.swift
-          git commit -m "chore: pin ${{ inputs.flavor }} XCFramework v${{ inputs.version }}"
+          git commit -m "chore: pin ${{ inputs.flavor }} XCFramework v${{ needs.build.outputs.version }}"
           git push origin "$branch"
-          gh pr create --title "Pin ${{ inputs.flavor }} XCFramework v${{ inputs.version }}" --body "Generated by the Build XCFramework workflow."
+          gh pr create --title "Pin ${{ inputs.flavor }} XCFramework v${{ needs.build.outputs.version }}" --body "Generated by the Build XCFramework workflow."
